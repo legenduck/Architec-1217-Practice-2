@@ -20,6 +20,7 @@ FAKE_CODEX_SESSIONS=1이면 진짜 Codex처럼 CODEX_HOME/sessions 아래에 세
 import json
 import os
 import secrets
+import subprocess
 import sys
 import time
 from datetime import datetime
@@ -58,6 +59,19 @@ def main() -> int:
     if "--version" in args:
         print("codex-cli 0.0.0-fake")
         return 0
+    # start.py가 부르는 것: 로그인 확인과 샌드박스 확인(실습 1의 가짜 Codex와 같다).
+    if args[:2] == ["login", "status"]:
+        if os.environ.get("FAKE_CODEX_MODE") == "logged-out":
+            print("Not logged in")
+            return 1
+        print("Logged in using ChatGPT")
+        return 0
+    if args[:1] == ["sandbox"]:
+        if os.environ.get("FAKE_CODEX_MODE") == "sandbox-fail":
+            print("가짜 샌드박스 오류: 샌드박스를 만들 수 없습니다.", file=sys.stderr)
+            return 1
+        command = args[args.index("--") + 1 :]
+        return subprocess.run(command, cwd=args[args.index("-C") + 1]).returncode
     workspace = Path(args[args.index("-C") + 1])
     last_message = Path(args[args.index("-o") + 1])
     kind = last_message.parent.name.split("-")[-1]
