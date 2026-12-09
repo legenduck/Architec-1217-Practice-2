@@ -801,3 +801,14 @@ svg text { font: 11px var(--mono); fill: var(--ink-3); }
 .board-field input:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
 .board-address { display: grid; grid-template-columns: minmax(0, 1fr) 110px; gap: 10px; }
 .board-error { min-height: 1.55em; font-size: 13.5px; }
+
+/* 데모 모드: 안내 글과, 작업 설계 화면의 "실행할 수 있는 구성" 목록 */
+#run-head .demo-notice { flex: 0 0 100%; }
+.design.panel-open .demo-presets { width: min(var(--col), 100% - var(--panel-gap) - var(--panel)); margin-left: 0; }
+.demo-presets { max-width: var(--col); margin: 0 auto 26px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); padding: 14px 20px; }
+.demo-presets summary { cursor: pointer; font-weight: 700; font-size: 16px; }
+.demo-presets summary small { margin-left: 10px; font-weight: 400; font-size: 14px; color: var(--ink-3); }
+.demo-presets .demo-notice { margin: 12px 0 0; }
+.demo-presets ol { list-style: none; display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
+.demo-preset { width: 100%; text-align: left; border: 1px solid var(--line-2); border-radius: 8px; background: none; padding: 9px 14px; font-size: 15px; line-height: 1.5; cursor: pointer; }
+.demo-preset:hover, .demo-preset:focus-visible { border-color: var(--accent); background: #f7f9ff; outline: none; }

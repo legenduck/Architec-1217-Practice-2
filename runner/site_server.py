@@ -6,6 +6,7 @@
 
 실행:  python -m runner.site_server
        python -m runner.site_server --fake-codex   (모델을 부르지 않는 가짜 Codex로 화면을 확인할 때)
+       python -m runner.site_server --demo <폴더>  (데모 모드: 그 폴더의 run-history 기록을 다시 보여 준다. 새 실행 없음)
 """
 
 from __future__ import annotations
@@ -13,14 +14,17 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import json
+import math
 import os
 import re
+import secrets
 import socket
 import sys
 import threading
 import time
 import webbrowser
 from dataclasses import dataclass, field
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -31,7 +35,7 @@ from .config import MAX_BLOCKS, MODELS, CodexNotFound, Paths, Settings, load_set
 from .count_tokens import PRICES, estimated_cost, find_session_file, read_session_calls
 from . import leaderboard
 from .grade import CHECKPOINTS
-from .pipeline import INPUTS, KIND_NAMES, OUTPUTS, PRODUCERS, parse_pipeline, run_pipeline
+from .pipeline import BLOCK_MESSAGES, INPUTS, KIND_NAMES, OUTPUTS, PRODUCERS, RUN_MESSAGES, parse_pipeline, run_pipeline
 from .read_codex_log import read_log
 from .run_history import list_runs, load_summary
 
@@ -84,6 +88,8 @@ class LiveRun:
 
 class Practice:
     """서버가 들고 있는 실습 상태."""
+
+    allow_any_host = False  # 데모 모드만 True
 
     def __init__(self, paths: Paths, settings: Settings | None = None) -> None:
         self.paths = paths
@@ -362,6 +368,271 @@ class Practice:
 
 
 # ---------------------------------------------------------------------------
+# 데모 모드 (실습 1의 데모 모드를 가져와, 구성을 자유롭게 짜는 실습 2에 맞췄다)
+# ---------------------------------------------------------------------------
+
+DEMO_COOKIE = "practice2_demo"
+DEMO_SPEED = 10
+DEMO_VISITOR_LIMIT = 5000
+DEMO_MAX_DRAFT = 64_000  # 방문자 한 명이 서버 메모리에 둘 수 있는 구성의 크기(JSON 글자 수)
+DEMO_NOTICE = "이 페이지는 데모입니다. 실제로 테스트한 결과를 리플레이해 보여 주는 사이트입니다."
+DEMO_NO_RUN = "데모에서는 목록에 있는 구성만 실행할 수 있습니다."
+DEMO_NO_BOARD = "데모 페이지에서는 리더보드를 쓸 수 없습니다."
+
+
+class DemoPractice(Practice):
+    """데모 모드: Codex를 새로 실행하지 않고, 미리 돌려 둔 실행 기록을 방문자마다 빨리 감아 다시 보여 준다.
+
+    - 기록이 있는 구성만 실행된다. 화면은 그 구성들을 목록으로 보여 주고, 고르면 작업 설계 화면에 놓는다.
+    - "실행"을 누르면 그 구성의 기록을 speed배 빠르게, 실행 중인 것처럼 보여 준다.
+    - 실행 목록과 결과에는 그 방문자가 실행한 기록만 보인다.
+    - 방문자가 짜는 구성은 그 방문자의 메모리에만 둔다. 파일로 남기지 않고, 실행 기록 폴더는 읽기만 한다.
+    - 리더보드는 쓰지 않는다(데모 서버는 바깥으로 나가는 연결을 만들지 않는다).
+    - 화면은 Cloudflare 같은 다른 주소로 들어와도 열린다(같은 주소에서 온 요청인지만 확인한다).
+
+    요청 처리부는 Practice 대신 방문자마다의 DemoVisitor를 부른다(make_handler의 _session).
+    """
+
+    allow_any_host = True
+
+    def __init__(self, paths: Paths, settings: Settings | None = None, speed: int = DEMO_SPEED, clock=time.monotonic) -> None:
+        super().__init__(paths, settings)
+        self.speed = speed
+        self.clock = clock
+        self._visitors: dict[str, DemoVisitor] = {}
+        self._visitors_lock = threading.Lock()
+        self._steps: dict[str, dict[int, list[dict]]] = {}
+        # 보여 줄 기록: 끝까지 돌고 최종 채점까지 한 실행. 구성이 같은 기록이 여럿이면 마지막 것을 쓴다.
+        by_pipeline: dict[str, dict] = {}
+        for summary in list_runs(paths):
+            if summary.get("status") == "completed" and (summary.get("final_grade") or {}).get("passed") is not None:
+                by_pipeline[json.dumps(summary.get("pipeline"), sort_keys=True)] = summary
+        # 목록은 작업 수가 적은 구성부터, 같으면 실행한 순서대로.
+        self.records: list[dict] = sorted(by_pipeline.values(), key=lambda summary: (len(summary["pipeline"]), summary["id"]))
+        self.by_id: dict[str, dict] = {summary["id"]: summary for summary in self.records}
+
+    def visitor(self, key: str) -> "DemoVisitor":
+        with self._visitors_lock:
+            visitor = self._visitors.get(key)
+            if visitor is None:
+                if len(self._visitors) >= DEMO_VISITOR_LIMIT:
+                    oldest = min(self._visitors, key=lambda name: self._visitors[name].seen)
+                    del self._visitors[oldest]
+                visitor = self._visitors[key] = DemoVisitor(self)
+            visitor.seen = self.clock()
+            return visitor
+
+    def match(self, blocks: object) -> dict | None:
+        """이 구성과 똑같은 구성으로 돌린 기록. 없으면 None."""
+        try:
+            wanted = [block.to_dict() for block in parse_pipeline(blocks)]
+        except ValueError:
+            return None
+        return next((summary for summary in self.records if summary["pipeline"] == wanted), None)
+
+    def steps(self, run_id: str) -> dict[int, list[dict]]:
+        """기록의 작업마다 Codex가 한 일(화면에 보내는 모양). 한 번 읽어 두고 다시 쓴다."""
+        cached = self._steps.get(run_id)
+        if cached is None:
+            folder = self._run_folder(run_id)
+            cached = {}
+            blocks_dir = folder / "blocks"
+            for block_folder in sorted(blocks_dir.iterdir()) if blocks_dir.is_dir() else []:
+                events = block_folder / "events.jsonl"
+                if not events.is_file():
+                    continue
+                where = block_folder / "workspace" if (block_folder / "workspace").is_dir() else folder / "workspace"
+                items = []
+                for step in read_log(events, where).steps:
+                    data = step.to_dict()
+                    data.update(output_chars=len(step.output), output=step.output[:MAX_OUTPUT_CHARS])
+                    items.append(data)
+                cached[int(block_folder.name.split("-")[0])] = items
+            self._steps[run_id] = cached
+        return cached
+
+
+class DemoVisitor:
+    """데모 방문자 한 명. 화면이 부르는 Practice의 기능을 이 방문자의 것으로 답한다.
+
+    상태(짜고 있는 구성, 실행해 본 기록, 지금 다시 보여 주는 기록)는 서버 메모리에만 있고 파일로 남기지 않는다.
+    """
+
+    def __init__(self, demo: DemoPractice) -> None:
+        self.demo = demo
+        self.draft: list | None = None  # 짜고 있는 구성. None이면 아직 저장한 적이 없다
+        self.revealed: list[str] = []  # "실행"해서 볼 수 있게 된 기록(실행한 순서)
+        self.replay_id: str | None = None  # 지금 다시 보여 주는 기록
+        self.replay_started = 0.0
+        self.seen = 0.0
+
+    # -- 화면에 처음 보내는 것 --
+
+    def spec(self) -> dict:
+        return self.demo.spec()
+
+    def state(self) -> dict:
+        data = self.demo.state()
+        data["running"] = self.running_id()
+        data["demo"] = {
+            "speed": self.demo.speed,
+            "notice": DEMO_NOTICE,
+            # 실행할 수 있는 구성(기록이 있는 구성). 화면이 목록으로 보여 주고, 고르면 그대로 놓는다.
+            "presets": [{"id": summary["id"], "blocks": summary["pipeline"]} for summary in self.demo.records],
+        }
+        return data
+
+    # -- 구성: 방문자 메모리에만 --
+
+    def check(self, blocks: object) -> dict:
+        """러너의 확인에 더해, 기록이 있는 구성인지 본다. 기록이 없으면 화면이 그 이유를 보여 주고 실행을 막는다."""
+        result = Practice.check(blocks)
+        if result["ok"] and self.demo.match(blocks) is None:
+            return {"ok": False, "error": DEMO_NO_RUN}
+        return result
+
+    def pipeline(self) -> dict:
+        blocks = START_PIPELINE if self.draft is None else self.draft
+        return {"blocks": blocks, "saved": self.draft is not None, **self.check(blocks)}
+
+    def save_pipeline(self, blocks: list) -> dict:
+        if len(blocks) > MAX_BLOCKS or len(json.dumps(blocks, ensure_ascii=False)) > DEMO_MAX_DRAFT:
+            raise ValueError("구성이 너무 큽니다.")
+        self.draft = blocks
+        return {"saved": True, **self.check(blocks)}
+
+    def reset_pipeline(self) -> dict:
+        self.draft = None
+        return self.pipeline()
+
+    # -- 실행: 기록을 다시 보여 준다 --
+
+    def _replay_time(self) -> float | None:
+        """다시 보여 주는 기록에서 지금이 몇 초 지점인지. 끝까지 보여 줬으면 None."""
+        summary = self.demo.by_id.get(self.replay_id) if self.replay_id else None
+        if summary is None:
+            return None
+        at = (self.demo.clock() - self.replay_started) * self.demo.speed
+        if at >= max(float(summary.get("elapsed_seconds") or 0), 1.0):
+            self.replay_id = None
+            return None
+        return at
+
+    def running_id(self) -> str | None:
+        return self.replay_id if self._replay_time() is not None else None
+
+    def start(self, blocks: object) -> str:
+        check = Practice.check(blocks)
+        if not check["ok"]:
+            raise ValueError(check["error"])
+        summary = self.demo.match(blocks)
+        if summary is None:
+            raise NotReady(DEMO_NO_RUN)
+        if self._replay_time() is not None:
+            raise Busy("이미 실행 중입니다. 끝난 뒤에 다시 실행하세요.")
+        if summary["id"] not in self.revealed:
+            self.revealed.append(summary["id"])
+        self.replay_id = summary["id"]
+        self.replay_started = self.demo.clock()
+        return summary["id"]
+
+    def stop(self) -> bool:
+        if self._replay_time() is None:
+            return False
+        self.replay_id = None  # 기록이라서, 멈추면 끝까지 돈 모습이 된다
+        return True
+
+    @staticmethod
+    def _running_summary(summary: dict, records: list[dict]) -> dict:
+        """실행 중일 때의 요약: 실제 실행이 도는 동안 남기는 것과 같은 모양(러너의 run_pipeline)."""
+        keep = ("id", "started_at", "conditions", "pipeline")
+        return {
+            **{key: summary[key] for key in keep if key in summary},
+            "status": "running",
+            "status_message": RUN_MESSAGES["running"],
+            "elapsed_seconds": None,
+            "blocks": records,
+            "failed_block": None,
+            "final_grade": None,
+            "totals": None,
+        }
+
+    def runs(self) -> list[dict]:
+        replaying = self.running_id()
+        shown = []
+        for run_id in self.revealed:  # 기록을 만든 시각이 아니라 이 방문자가 실행한 순서로 보여 준다
+            summary = self.demo.by_id.get(run_id)
+            if summary is not None:
+                shown.append(self._running_summary(summary, []) if run_id == replaying else summary)
+        return shown
+
+    def run_detail(self, run_id: str, after: int = 0) -> dict:
+        if run_id not in self.revealed or run_id not in self.demo.by_id:
+            raise KeyError(run_id)
+        at = self._replay_time() if self.replay_id == run_id else None
+        if at is None:
+            return Practice.run_detail(self.demo, run_id, after)
+        summary = self.demo.by_id[run_id]
+        logs = self.demo.steps(run_id)
+        records: list[dict] = []  # 그 시점까지 시작한 작업. 돌고 있는 작업은 실제 실행처럼 결과 없이 "실행 중"
+        steps: list[dict] = []
+        count = 0
+        live = None
+        started = 0.0
+        for record in summary.get("blocks") or []:
+            length = float(record.get("elapsed_seconds") or 0)
+            done = at >= started + length
+            share = 1.0 if done else (at - started) / length
+            mine = logs.get(record["index"], [])
+            for step in mine[: math.ceil(share * len(mine))]:
+                count += 1
+                if count > after:
+                    steps.append({**step, "index": count, "block": record["index"]})
+            if done:
+                records.append(record)
+                started += length
+                continue
+            records.append({"index": record["index"], **summary["pipeline"][record["index"] - 1], "status": "running", "status_message": BLOCK_MESSAGES["running"]})
+            if record.get("kind") != "T":
+                live = self._live(record, share)
+            break
+        return {
+            "summary": self._running_summary(summary, records),
+            "running": True,
+            "pipeline": summary.get("pipeline") or [],
+            "blocks": records,
+            "steps": steps,
+            "step_count": count,
+            "elapsed": round(at, 1),
+            "tokens": Practice._tokens_so_far(records, live),
+            "cost_usd": Practice._cost_so_far(records, live),
+            "live_block": {key: live[key] for key in ("index", "cost_usd")} if live else None,
+        }
+
+    @staticmethod
+    def _live(record: dict, share: float) -> dict:
+        """돌고 있는 것으로 보여 주는 작업의 그때까지 token과 환산 비용: 기록된 모델 호출 중 그 비율만큼."""
+        per_call = (record.get("tokens") or {}).get("per_call") or []
+        calls = []
+        so_far = 0
+        for call in per_call[: math.ceil(share * len(per_call))]:
+            so_far += call.get("input") or 0
+            calls.append({**call, "input_so_far": so_far})
+        if not calls:
+            return {"index": record["index"], "calls": None, "cost_usd": None}
+        cost = estimated_cost([{key: call.get(key) for key in ("input", "cached_input", "cache_write", "output")} for call in calls], record.get("model"))
+        return {"index": record["index"], "calls": calls, "cost_usd": cost["usd"] if cost else None}
+
+    # -- 리더보드: 쓰지 않는다 --
+
+    def board(self, host: object, port: object, name: object) -> dict:
+        raise leaderboard.BoardError(DEMO_NO_BOARD)
+
+    def board_upload(self, host: object, port: object, name: object, run_id: object) -> dict:
+        raise leaderboard.BoardError(DEMO_NO_BOARD)
+
+
+# ---------------------------------------------------------------------------
 # HTTP
 # ---------------------------------------------------------------------------
 
@@ -380,6 +651,9 @@ def make_handler(practice: Practice, site_dir: Path) -> type[BaseHTTPRequestHand
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
+            if self._new_cookie:
+                self.send_header("Set-Cookie", f"{DEMO_COOKIE}={self._new_cookie}; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800")
+                self._new_cookie = None
             self.end_headers()
             self.wfile.write(body)
 
@@ -389,9 +663,36 @@ def make_handler(practice: Practice, site_dir: Path) -> type[BaseHTTPRequestHand
         def _error(self, status: int, message: str) -> None:
             self._json({"error": message}, status)
 
-        # -- 이 PC의 이 화면에서 온 요청만 받는다 --
+        # -- 누구의 요청인가 --
+
+        _new_cookie: str | None = None
+
+        def _session(self):
+            """이 요청이 다룰 실습 상태. 데모 모드에서는 쿠키로 가린 방문자 한 명의 것이고(처음 온 방문자에게는
+            쿠키를 새로 준다), 평소에는 Practice 그대로다."""
+            self._new_cookie = None
+            if not isinstance(practice, DemoPractice):
+                return practice
+            key = ""
+            try:
+                morsel = SimpleCookie(self.headers.get("Cookie") or "").get(DEMO_COOKIE)
+                key = morsel.value if morsel else ""
+            except CookieError:
+                key = ""
+            if not re.fullmatch(r"[0-9a-f]{32}", key):
+                key = secrets.token_hex(16)
+                self._new_cookie = key
+            return practice.visitor(key)
+
+        # -- 이 PC의 이 화면에서 온 요청만 받는다(데모 모드는 어느 주소로 들어와도 되고, 같은 주소에서 온 요청인지만 본다) --
 
         def _allowed(self) -> bool:
+            if practice.allow_any_host:
+                origin = self.headers.get("Origin")
+                if origin and urlparse(origin).netloc != self.headers.get("Host"):
+                    self._error(403, "다른 사이트에서 보낸 요청은 받지 않습니다.")
+                    return False
+                return True
             host = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]").lower()
             if host not in ("127.0.0.1", "localhost"):
                 self._error(403, "이 PC에서만 접속할 수 있습니다.")
@@ -430,20 +731,22 @@ def make_handler(practice: Practice, site_dir: Path) -> type[BaseHTTPRequestHand
             try:
                 if parts[:1] != ["api"]:
                     self._static(url.path)
-                elif parts == ["api", "state"]:
-                    self._json(practice.state())
+                    return
+                session = self._session()
+                if parts == ["api", "state"]:
+                    self._json(session.state())
                 elif parts == ["api", "pipeline"]:
-                    self._json(practice.pipeline())
+                    self._json(session.pipeline())
                 elif parts == ["api", "spec"]:
-                    self._json(practice.spec())
+                    self._json(session.spec())
                 elif parts == ["api", "runs"]:
-                    self._json({"runs": practice.runs(), "running": practice.running_id()})
+                    self._json({"runs": session.runs(), "running": session.running_id()})
                 elif parts == ["api", "board"]:
                     query = {key: values[0] for key, values in parse_qs(url.query).items()}
-                    self._json(practice.board(query.get("host"), query.get("port"), query.get("name")))
+                    self._json(session.board(query.get("host"), query.get("port"), query.get("name")))
                 elif len(parts) == 3 and parts[:2] == ["api", "runs"]:
                     after = int(parse_qs(url.query).get("after", ["0"])[0])
-                    self._json(practice.run_detail(parts[2], after))
+                    self._json(session.run_detail(parts[2], after))
                 else:
                     self._error(404, "없는 주소입니다.")
             except KeyError:
@@ -480,8 +783,8 @@ def make_handler(practice: Practice, site_dir: Path) -> type[BaseHTTPRequestHand
                 self._error(400, "블록 목록이 없습니다.")
                 return
             try:
-                self._json(practice.save_pipeline(blocks))
-            except OSError as error:
+                self._json(self._session().save_pipeline(blocks))
+            except (OSError, ValueError) as error:
                 self._error(400, str(error))
 
         def do_POST(self) -> None:
@@ -491,15 +794,16 @@ def make_handler(practice: Practice, site_dir: Path) -> type[BaseHTTPRequestHand
             data = self._body()
             if data is None:
                 return
+            session = self._session()
             try:
                 if parts == ["api", "pipeline", "reset"]:
-                    self._json(practice.reset_pipeline())
+                    self._json(session.reset_pipeline())
                 elif parts == ["api", "runs"]:
-                    self._json({"id": practice.start(data.get("blocks"))}, 201)
+                    self._json({"id": session.start(data.get("blocks"))}, 201)
                 elif parts == ["api", "stop"]:
-                    self._json({"stopping": practice.stop()})
+                    self._json({"stopping": session.stop()})
                 elif parts == ["api", "board"]:
-                    self._json(practice.board_upload(data.get("host"), data.get("port"), data.get("name"), data.get("run_id")))
+                    self._json(session.board_upload(data.get("host"), data.get("port"), data.get("name"), data.get("run_id")))
                 else:
                     self._error(404, "없는 주소입니다.")
             except KeyError:
@@ -535,8 +839,18 @@ def make_server(practice: Practice, port: int = 0) -> ThreadingHTTPServer:
     return PracticeServer(("127.0.0.1", port), make_handler(practice, practice.paths.root / "site"))
 
 
-def serve(port: int = 8765, open_browser: bool = True, paths: Paths | None = None, settings: Settings | None = None) -> int:
-    practice = Practice(paths or Paths.for_root(), settings)
+def serve(
+    port: int = 8765,
+    open_browser: bool = True,
+    paths: Paths | None = None,
+    settings: Settings | None = None,
+    demo_speed: int | None = None,
+) -> int:
+    """demo_speed를 주면 데모 모드로 연다: Codex를 실행하지 않고 paths.run_history의 기록을 그 배속으로 다시 보여 준다."""
+    paths = paths or Paths.for_root()
+    practice = DemoPractice(paths, settings, speed=demo_speed) if demo_speed else Practice(paths, settings)
+    if demo_speed:
+        print(f"데모 모드: 새 실행 없이 기록 {len(practice.records)}건을 {demo_speed}배속으로 다시 보여 줍니다.")
     server = None
     for candidate in range(port, port + 20):
         try:
@@ -572,7 +886,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--no-browser", action="store_true", help="브라우저를 자동으로 열지 않는다")
     parser.add_argument("--fake-codex", action="store_true", help="모델을 부르지 않는 가짜 Codex로 실행한다(화면 확인용)")
+    parser.add_argument("--demo", metavar="폴더", help="데모 모드: 이 폴더 안 run-history의 기록을 다시 보여 준다(새 실행 없음)")
+    parser.add_argument("--speed", type=int, default=DEMO_SPEED, help=f"데모 모드의 재생 배속(기본 {DEMO_SPEED})")
     args = parser.parse_args(argv)
+    if args.demo:
+        paths = Paths.for_root(work_root=Path(args.demo))
+        if not paths.run_history.is_dir():
+            print(f"기록 폴더가 없습니다: {paths.run_history}", file=sys.stderr)
+            return 2
+        return serve(args.port, not args.no_browser, paths=paths, demo_speed=max(1, args.speed))
     settings = None
     if args.fake_codex:
         paths = Paths.for_root()

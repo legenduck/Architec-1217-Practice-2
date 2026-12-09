@@ -300,7 +300,8 @@ function parseRoute() {
   const [page, runId] = location.hash.replace(/^#\/?/, "").split("/");
   if (page === "run") return { page, runId: runId || view.running || view.runId };
   if (page === "result") return { page, runId: runId || view.runId };
-  return { page: page === "board" || PAGES.some(([key]) => key === page) ? page : "intro" };
+  if (page === "board") return { page: view.state?.demo ? "intro" : "board" }; // 데모에는 리더보드가 없다
+  return { page: PAGES.some(([key]) => key === page) ? page : "intro" };
 }
 
 async function render() {
@@ -371,7 +372,48 @@ function renderDesignFrame(tutorial) {
     el("button", { type: "button", class: "text-button tour-open", onclick: () => (tutorial ? restartTour() : (location.hash = "#/tutorial")) }, tutorial ? "튜토리얼 다시 보기" : "튜토리얼 보기"),
   );
   $("#design-back").onclick = () => (location.hash = tutorial ? "#/intro" : "#/tutorial");
+  renderDemoPresets(tutorial);
   $("#page-design").classList.toggle("tutorial", tutorial); // 튜토리얼에서는 작업 사이의 + 를 늘 보이게 한다(style.css)
+}
+
+/** 데모: 구성 하나를 한 줄 글로. 예) 계획(Terra, High) → 구현(Luna, 1~3단계, 추가 프롬프트) → 테스트(1~3단계) → 구현(Luna) */
+function presetLabel(blocks) {
+  const { kinds, models, defaults, checkpoints } = view.state;
+  const short = Object.fromEntries(models.map((model) => [model.id, model.name.split("-").pop()]));
+  return blocks.map((block) => {
+    const notes = [];
+    if (block.kind !== "T") {
+      notes.push(short[block.model] || block.model);
+      if (block.effort !== defaults.effort) notes.push(block.effort.charAt(0).toUpperCase() + block.effort.slice(1));
+    }
+    if (block.scope < checkpoints) notes.push(block.scope === 1 ? "1단계" : `1~${block.scope}단계`);
+    if (block.prompt) notes.push("추가 프롬프트");
+    return `${kinds[block.kind].name}${notes.length ? `(${notes.join(", ")})` : ""}`;
+  }).join(" → ");
+}
+
+/**
+ * 데모: 작업 설계 화면의 머리 아래에 "실행할 수 있는 구성" 목록을 둔다. 데모는 Codex를 실행하지 않고 미리 돌려 둔 기록을
+ * 다시 보여 주므로, 기록이 있는 구성만 실행된다. 고르면 그 구성이 그대로 놓이고 목록은 접힌다.
+ * 구성을 고쳐 볼 수는 있지만, 기록이 없는 구성이 되면 아래 줄에 이유가 나오고 실행 버튼이 꺼진다(서버의 확인 결과).
+ */
+function renderDemoPresets(tutorial) {
+  $("#demo-presets")?.remove();
+  const demo = view.state.demo;
+  if (!demo || tutorial) return;
+  const box = el("details", { class: "demo-presets", id: "demo-presets", open: true },
+    el("summary", {}, "데모에서 실행할 수 있는 구성", el("small", { text: `${demo.presets.length}개 · 하나를 고르면 아래에 그대로 놓입니다` })),
+    el("p", { class: "demo-notice", text: `${demo.notice} 아래 구성은 실제 Codex로 한 번씩 실행해 둔 것이고, 실행을 누르면 그 기록을 ${demo.speed}배속으로 다시 보여 줍니다.` }),
+    el("ol", {}, demo.presets.map((preset) =>
+      el("li", {}, el("button", {
+        type: "button",
+        class: "demo-preset",
+        onclick: async () => {
+          await design.replace(structuredClone(preset.blocks));
+          box.open = false;
+        },
+      }, presetLabel(preset.blocks))))));
+  $("#design-head").after(box);
 }
 
 window.addEventListener("hashchange", render);
@@ -389,11 +431,14 @@ function renderTrail() {
   renderBarStatus();
 }
 
+/** 지금까지의 경과 시간(초). 서버에 묻는 사이에는 시계로 이어 센다. 데모는 기록을 배속으로 다시 보여 주므로 그만큼 빨리 흐른다. */
+const clockNow = () => view.clock.elapsed + ((Date.now() - view.clock.at) / 1000) * (view.state.demo?.speed || 1);
+
 function renderBarStatus() {
   const node = $("#bar-status");
   node.hidden = !view.running || view.page === "run";
   if (node.hidden) return;
-  const elapsed = view.clock ? view.clock.elapsed + (Date.now() - view.clock.at) / 1000 : 0;
+  const elapsed = view.clock ? clockNow() : 0;
   node.textContent = `실행 중, ${duration(elapsed)}`;
   node.href = `#/run/${view.running}`;
 }
@@ -414,7 +459,10 @@ async function renderRun(id) {
   const isLive = id === view.running;
   $("#run-head").replaceChildren(el("div", { class: "inner" },
     el("h1", { text: "실행" }),
-    el("p", { class: "does", text: "작업을 위에서부터 차례로 실행하고, 마지막에 1~5단계 전체를 채점합니다." })));
+    el("p", { class: "does", text: "작업을 위에서부터 차례로 실행하고, 마지막에 1~5단계 전체를 채점합니다." }),
+    view.state.demo && isLive
+      ? el("p", { class: "demo-notice", text: `리플레이 중입니다. 실제로 테스트한 결과를 ${view.state.demo.speed}배속으로 다시 보여 주고 있습니다.` })
+      : null));
   $("#stop").hidden = !isLive;
   // 끝나도 저절로 넘어가지 않는다. 실행 화면을 더 살펴볼 수 있게 두고, 버튼을 눌러야 결과로 간다(실습 1과 같다).
   $("#to-result").hidden = isLive;
@@ -472,6 +520,7 @@ function finish(id, detail) {
   view.running = null;
   renderTrail();
   if (view.page === "run" && view.drawnRun === id) {
+    $("#run-head .demo-notice")?.remove(); // 리플레이가 끝났으니 안내도 내린다
     $("#stop").hidden = true;
     $("#to-result").hidden = false;
     showRunStatus(detail.summary);
@@ -501,7 +550,7 @@ async function renderResult(id) {
 setInterval(() => {
   if (!view.running || !view.clock) return;
   renderBarStatus();
-  if (view.page === "run" && view.drawnRun === view.running) live.tick(view.clock.elapsed + (Date.now() - view.clock.at) / 1000);
+  if (view.page === "run" && view.drawnRun === view.running) live.tick(clockNow());
 }, 250);
 
 // ---------------------------------------------------------------- 1. 소개
@@ -630,6 +679,7 @@ function renderIntro() {
   if (!article.children.length) {
     article.append(
       el("h1", { text: view.state.practice.title }),
+      ...(view.state.demo?.notice ? [el("p", { class: "demo-notice", text: view.state.demo.notice })] : []),
       ...INTRO.map(([kind, content]) => {
         if (kind === "ul") return el("ul", {}, content.map((text) => el("li", {}, rich(text))));
         if (kind === "dl") return el("dl", {}, content.flatMap(([name, text]) => [el("dt", { text: name }), el("dd", { text })]));
@@ -662,6 +712,7 @@ async function init() {
   live = createLive(view.state);
   results = createResults(view.state, { onSelect: (id) => (location.hash = `#/result/${id}`) });
   board = createBoard();
+  $("#bar-board").hidden = Boolean(view.state.demo); // 데모에는 리더보드가 없다
   $("#board-back").onclick = () => (location.hash = "#/design");
   const { runs, running } = await api("/api/runs");
   view.runId = running || runs.at(-1)?.id || null;

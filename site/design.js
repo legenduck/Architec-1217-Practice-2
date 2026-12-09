@@ -977,6 +977,15 @@ export function createDesign(state, { onRun } = {}) {
       }
     },
     showSample,
+    /** 데모가 쓴다: 목록에서 고른 구성을 통째로 놓고 저장한다(데모 서버는 방문자의 메모리에만 둔다). */
+    async replace(next) {
+      sample = null;
+      loaded = true;
+      clearTimeout(saveTimer);
+      hideToast();
+      await load({ blocks: next, ok: true, error: "", saved: false });
+      await save();
+    },
     /** 튜토리얼이 쓴다: index번째 작업의 세부 설정을 펼친다. 열린 메뉴와 작업 고르기 칸은 닫는다. */
     showSettings(index) {
       const next = keys[index] ?? null;
