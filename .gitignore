@@ -1,0 +1,9 @@
+.venv/
+run-history/
+__pycache__/
+*.pyc
+.pytest_cache/
+settings.json
+my-pipeline/
+.fake-codex-home/
+examples/

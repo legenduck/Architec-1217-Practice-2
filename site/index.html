@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>실습 2: 효율적인 AI 협업 개발 파이프라인 설계</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="bar">
+  <a class="home" href="#/intro">실습 2</a>
+  <nav class="trail" id="trail" aria-label="진행"></nav>
+  <a class="bar-status" id="bar-status" hidden></a>
+</header>
+
+<main>
+
+  <!-- 1. 소개: 이것이 무엇이고, 왜 하고, 무엇을 해야 하는지 -->
+  <section class="page" id="page-intro" hidden>
+    <div class="scroll">
+      <article class="read" id="intro"></article>
+    </div>
+    <footer class="actions" id="intro-actions"></footer>
+  </section>
+
+  <!-- 2. 작업 설계: 가운데 한 열에 작업을 위에서 아래로 놓는다. 고른 작업만 그 자리에서 펼쳐 설정한다 -->
+  <section class="page" id="page-design" hidden>
+    <div class="scroll" id="design-scroll">
+      <div class="design">
+        <div class="design-head" id="design-head"></div>
+        <ol class="pipeline" id="pipeline" aria-label="내 작업 구성"></ol>
+      </div>
+    </div>
+    <footer class="actions">
+      <button class="ghost" id="design-back">이전</button>
+      <span class="grow meta" id="design-meta"></span>
+      <button class="ghost" id="design-reset">처음 구성으로 되돌리기</button>
+      <button class="primary" id="design-run" disabled>이 구성으로 실행</button>
+    </footer>
+  </section>
+
+  <!-- 3. 실행: 파이프라인이 도는 동안 Codex가 하는 일을 실시간 기록으로 그린다(실습 1의 실행 화면) -->
+  <section class="page" id="page-run" hidden>
+    <div class="page-head one-line" id="run-head"></div>
+    <div class="run-body">
+      <div class="gauges" id="gauges"></div>
+      <div class="run-progress" id="run-progress" role="progressbar" aria-label="완료한 작업"><span></span></div>
+      <div class="run-columns">
+        <div class="run-col">
+          <h3>진행 <small>Codex가 한 일을 순서대로. 줄을 누르면 명령의 출력이 펼쳐집니다.</small></h3>
+          <div class="timeline-box" id="timeline-box"><ol class="timeline" id="timeline"></ol></div>
+        </div>
+        <div class="run-side">
+          <div class="run-col">
+            <h3>작업 <small>위에서부터 차례로 실행합니다.</small></h3>
+            <ol class="run-blocks" id="run-blocks"></ol>
+          </div>
+        </div>
+      </div>
+    </div>
+    <footer class="actions">
+      <span class="grow meta" id="run-status"></span>
+      <button class="ghost" id="stop" hidden>중단</button>
+      <button class="primary" id="to-result" hidden>결과로 넘어가기</button>
+    </footer>
+  </section>
+
+  <!-- 4. 결과: 이번 실행의 주요 지표와 세부(실습 1의 결과 화면에서 이번 실행 부분만) -->
+  <section class="page" id="page-result" hidden>
+    <div class="page-head one-line" id="result-head"></div>
+    <div class="result-body">
+      <!-- 위: 이번 실행의 기본 정보와 주요 지표. 창 폭을 다 쓴다 -->
+      <div class="result-top" id="result-top"></div>
+      <!-- 아래 왼쪽: 이번 실행의 세부 / 아래 오른쪽: 지금까지의 실행을 견주는 자리(실습 1의 배치. 내용은 아직 없다) -->
+      <div class="result-cols">
+        <div class="result-col">
+          <h2 class="col-title">이번 실행</h2>
+          <div class="stack" id="detail"></div>
+        </div>
+        <div class="result-col">
+          <h2 class="col-title">누적 비교</h2>
+          <div class="stack" id="compare"></div>
+        </div>
+      </div>
+    </div>
+    <footer class="actions" id="result-actions"></footer>
+  </section>
+
+</main>
+
+<!-- 블록을 지운 뒤 되돌리기 -->
+<div class="toast" id="toast" role="status" hidden></div>
+<!-- 화면 읽기 프로그램에 알리는 곳(순서를 바꾼 결과 등) -->
+<div class="sr-only" id="announce" aria-live="polite"></div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
