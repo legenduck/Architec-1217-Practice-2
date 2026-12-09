@@ -1,8 +1,10 @@
 // 페이지를 넘기며 진행한다: 소개 → 튜토리얼 → 작업 설계 → (실행 버튼) → 실행 → 결과.
 // 주소의 # 뒤가 지금 페이지다.  #/intro  #/tutorial  #/design  #/run/<실행>  #/result/<실행>
+// 리더보드(#/board)는 이 순서에 들지 않는다. 위쪽 띠의 오른쪽 버튼으로 언제든 드나든다(board.js).
 // 튜토리얼은 작업 설계 화면과 같은 화면이다. 빈 구성에서 시작하고(저장하지 않는다), 그 위에 안내를 띄운다(tour.js).
 // 짜임은 실습 1의 app.js를 따른다(실행: 1초마다 서버에 묻고, 사이사이 250ms마다 시계를 돌린다).
 
+import { createBoard } from "./board.js";
 import { createDesign } from "./design.js";
 import { createLive } from "./live.js";
 import { renderMarkdown } from "./markdown.js";
@@ -32,6 +34,7 @@ const view = {
 let design = null;
 let live = null;
 let results = null;
+let board = null;
 
 
 // 튜토리얼 페이지의 안내. 튜토리얼 페이지에 들어오면 시작하고, 그 페이지의 "튜토리얼 다시 보기"로 다시 볼 수 있다.
@@ -297,7 +300,7 @@ function parseRoute() {
   const [page, runId] = location.hash.replace(/^#\/?/, "").split("/");
   if (page === "run") return { page, runId: runId || view.running || view.runId };
   if (page === "result") return { page, runId: runId || view.runId };
-  return { page: PAGES.some(([key]) => key === page) ? page : "intro" };
+  return { page: page === "board" || PAGES.some(([key]) => key === page) ? page : "intro" };
 }
 
 async function render() {
@@ -310,6 +313,9 @@ async function render() {
   // 튜토리얼은 작업 설계 화면(#page-design)을 같이 쓴다.
   const sectionOf = (key) => (key === "tutorial" ? "design" : key);
   for (const [key] of PAGES) if (key !== "tutorial") $(`#page-${key}`).hidden = key !== sectionOf(view.page);
+  $("#page-board").hidden = view.page !== "board";
+  $("#bar-board").classList.toggle("on", view.page === "board");
+  board?.hide(); // 리더보드를 떠나면 새로 고침을 멈춘다
   document.querySelectorAll("dialog[open]").forEach((dialog) => dialog.close());
   renderTrail();
   try {
@@ -327,6 +333,7 @@ async function render() {
         tour.start(START_TOUR);
       }
     } else if (view.page === "run") await renderRun(route.runId);
+    else if (view.page === "board") await board.show();
     else await renderResult(route.runId);
   } catch (error) {
     alert(error.message);
@@ -654,6 +661,8 @@ async function init() {
   design = createDesign(view.state, { onRun: startRun });
   live = createLive(view.state);
   results = createResults(view.state, { onSelect: (id) => (location.hash = `#/result/${id}`) });
+  board = createBoard();
+  $("#board-back").onclick = () => (location.hash = "#/design");
   const { runs, running } = await api("/api/runs");
   view.runId = running || runs.at(-1)?.id || null;
   if (running) {

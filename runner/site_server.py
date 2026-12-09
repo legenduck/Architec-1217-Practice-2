@@ -1,8 +1,8 @@
 """로컬 사이트 서버: 화면을 띄우고, 작업 설계(파이프라인)를 저장·확인하고, 실행을 돌리고 진행을 넘긴다.
 
-이 PC 안에서만 접속된다(127.0.0.1). 바깥으로 나가는 연결은 만들지 않고,
-화면도 외부의 글꼴이나 스크립트를 부르지 않는다. 뼈대와 실행 관리(시작·중단·진행)는 실습 1의 사이트 서버를 따른다.
-결과 비교는 아직 없다.
+이 PC 안에서만 접속된다(127.0.0.1). 화면은 외부의 글꼴이나 스크립트를 부르지 않는다.
+바깥으로 나가는 연결은 하나뿐이다: 수강생이 리더보드에서 강사 PC의 주소를 넣었을 때 그 서버에 다녀온다(leaderboard.py).
+뼈대와 실행 관리(시작·중단·진행)는 실습 1의 사이트 서버를 따른다.
 
 실행:  python -m runner.site_server
        python -m runner.site_server --fake-codex   (모델을 부르지 않는 가짜 Codex로 화면을 확인할 때)
@@ -29,6 +29,7 @@ from .block_prompt import ROLE_FILES
 from .block_prompt import NotReady, load_texts
 from .config import MAX_BLOCKS, MODELS, CodexNotFound, Paths, Settings, load_settings
 from .count_tokens import PRICES, estimated_cost, find_session_file, read_session_calls
+from . import leaderboard
 from .grade import CHECKPOINTS
 from .pipeline import INPUTS, KIND_NAMES, OUTPUTS, PRODUCERS, parse_pipeline, run_pipeline
 from .read_codex_log import read_log
@@ -232,6 +233,17 @@ class Practice:
     def runs(self) -> list[dict]:
         return [self._patched(summary) for summary in list_runs(self.paths)]
 
+    # -- 리더보드(강사 PC의 서버). 주소와 이름은 화면이 기억했다가 요청마다 보낸다 --
+
+    def board(self, host: object, port: object, name: object) -> dict:
+        return leaderboard.fetch(host, port, name)
+
+    def board_upload(self, host: object, port: object, name: object, run_id: object) -> dict:
+        summary = load_summary(self._run_folder(str(run_id)))
+        if summary is None:
+            raise KeyError(run_id)
+        return leaderboard.upload(host, port, name, self._patched(summary))
+
     def _run_folder(self, run_id: str) -> Path:
         if not RUN_ID.fullmatch(run_id):
             raise KeyError(run_id)
@@ -426,6 +438,9 @@ def make_handler(practice: Practice, site_dir: Path) -> type[BaseHTTPRequestHand
                     self._json(practice.spec())
                 elif parts == ["api", "runs"]:
                     self._json({"runs": practice.runs(), "running": practice.running_id()})
+                elif parts == ["api", "board"]:
+                    query = {key: values[0] for key, values in parse_qs(url.query).items()}
+                    self._json(practice.board(query.get("host"), query.get("port"), query.get("name")))
                 elif len(parts) == 3 and parts[:2] == ["api", "runs"]:
                     after = int(parse_qs(url.query).get("after", ["0"])[0])
                     self._json(practice.run_detail(parts[2], after))
@@ -433,6 +448,8 @@ def make_handler(practice: Practice, site_dir: Path) -> type[BaseHTTPRequestHand
                     self._error(404, "없는 주소입니다.")
             except KeyError:
                 self._error(404, "찾을 수 없습니다.")
+            except leaderboard.BoardError as error:
+                self._error(502, str(error))
             except (ValueError, NotReady) as error:
                 self._error(400, str(error))
 
@@ -481,8 +498,14 @@ def make_handler(practice: Practice, site_dir: Path) -> type[BaseHTTPRequestHand
                     self._json({"id": practice.start(data.get("blocks"))}, 201)
                 elif parts == ["api", "stop"]:
                     self._json({"stopping": practice.stop()})
+                elif parts == ["api", "board"]:
+                    self._json(practice.board_upload(data.get("host"), data.get("port"), data.get("name"), data.get("run_id")))
                 else:
                     self._error(404, "없는 주소입니다.")
+            except KeyError:
+                self._error(404, "찾을 수 없습니다.")
+            except leaderboard.BoardError as error:
+                self._error(502, str(error))
             except Busy as error:
                 self._error(409, str(error))
             except (ValueError, NotReady, CodexNotFound, RuntimeError) as error:
