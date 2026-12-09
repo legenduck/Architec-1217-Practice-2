@@ -165,22 +165,3 @@ def test_a_run_starts_in_the_background_and_reports_progress_block_by_block(
         site.close()
 
 
-
-def test_pre_run_records_are_served_like_run_history(tmp_path) -> None:
-    """examples/ 아래 폴더 하나가 사전 실행 기록 하나다. 폴더 이름이 id이고, 요약만 있어도 읽힌다."""
-    record = tmp_path / "examples" / "1-solo"
-    record.mkdir(parents=True)
-    summary = {"id": "20261209-000000-abcd", "name": "모델 하나", "status": "completed", "pipeline": [{"kind": "T", "scope": 5}], "blocks": [], "elapsed_seconds": 3.0}
-    (record / "summary.json").write_text(json.dumps(summary, ensure_ascii=False), encoding="utf-8")
-    (tmp_path / "examples" / "Not A Record").mkdir()
-    running = Site(Practice(Paths.for_root(tmp_path, work_root=tmp_path)))
-    try:
-        status, data = running.call("/api/examples")
-        assert status == 200 and [(run["id"], run["name"]) for run in data["examples"]] == [("1-solo", "모델 하나")]
-        status, detail = running.call("/api/examples/1-solo")
-        assert status == 200 and detail["running"] is False and detail["steps"] == []
-        assert detail["summary"]["id"] == "1-solo" and detail["pipeline"] == [{"kind": "T", "scope": 5}]
-        assert running.call("/api/examples/none")[0] == 404
-        assert running.call("/api/examples/..")[0] == 404
-    finally:
-        running.close()

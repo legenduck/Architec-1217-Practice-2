@@ -8,6 +8,7 @@ import { createLive } from "./live.js";
 import { renderMarkdown } from "./markdown.js";
 import { createResults } from "./results.js";
 import { createTour } from "./tour.js";
+import { TUTORIAL_RECORD } from "./tutorial-record.js";
 import { $, api, duration, el, rich } from "./util.js";
 
 const PAGES = [
@@ -49,40 +50,27 @@ const tour = createTour({
   },
 });
 
-// 튜토리얼이 결과 화면에 보여 주는 사전 실행 기록. 튜토리얼 페이지에 들어올 때 받아 둔다(없으면 결과창 팝업은 건너뛴다).
-// 지금은 임시 기록이다(튜토리얼의 구성을 가짜 Codex로 돌린 것, 단독 실행은 사전 실험 값). 실제 실행(4번)을 하면 examples/를 바꾼다.
-let tutorialRecord = null;
-async function loadTutorialRecord() {
-  if (tutorialRecord) return;
-  try {
-    const { examples } = await api("/api/examples");
-    const mine = examples.find((run) => run.role === "tutorial");
-    if (mine) tutorialRecord = { examples, detail: await api(`/api/examples/${mine.id}`) };
-  } catch {
-    tutorialRecord = null;
-  }
-}
-
 /** 튜토리얼 페이지에서 작업 설계 화면을 보인다. */
 function showTutorialDesign() {
   $("#page-result").hidden = true;
   $("#page-design").hidden = false;
 }
 
-/** 튜토리얼 페이지에서 결과 화면에 사전 실행 기록을 그려 보인다. */
+/**
+ * 튜토리얼 페이지에서 결과 화면에 사전 실행 기록을 그려 보인다. 기록은 사이트에 넣어 둔 고정 데이터다(tutorial-record.js):
+ * 실제로 돌린 단독 실행 둘(Luna, Sol)이고, 왼쪽에는 Luna 실행을 자세히, 오른쪽에는 두 실행의 비교를 보인다.
+ */
 function showTutorialResult() {
-  if (!tutorialRecord) return;
-  const { examples, detail } = tutorialRecord;
+  const { runs, detail } = TUTORIAL_RECORD;
   const run = detail.summary;
   $("#page-design").hidden = true;
   $("#page-result").hidden = false;
   $("#result-head").replaceChildren(el("div", { class: "inner" },
     el("h1", { text: "결과" }),
     el("span", { class: "badge wait", text: "사전 실행 기록" }),
-    run.placeholder ? el("span", { class: "badge wait", title: "실제 실행 기록으로 바꿀 임시 기록입니다.", text: "임시 기록" }) : null,
-    el("p", { class: "does", text: `${detail.pipeline.map((block) => view.state.kinds[block.kind].name).join(" → ")} 구성을 미리 실행한 결과입니다.` })));
+    el("p", { class: "does", text: `${run.name} 맡겨 미리 실행한 결과입니다.` })));
   results.renderDetail(detail, { link: false });
-  results.renderCompare(examples, run.id, { selectable: false });
+  results.renderCompare(runs, run.id, { selectable: false });
   $("#result-actions").replaceChildren(el("span", { class: "grow" }), el("button", { class: "primary", disabled: true, text: "작업 설계 다시 고치기" }));
 }
 
@@ -288,7 +276,7 @@ const TOUR = [
       design.closePanels();
     },
   },
-  // 결과창을 한 번 보여 준다(사용자 지시: 과정 창은 보여 주지 않는다). 사전 실행 기록을 실제 결과 화면에 그려 놓고,
+  // 결과창을 한 번 보여 준다(사용자 지시: 과정 창은 보여 주지 않는다). 실제로 돌린 단독 실행의 기록을 실제 결과 화면에 그려 놓고,
   // 볼 곳 세 군데(최종 채점, 환산 비용, 실행끼리의 비교)에 회색 테두리를 두른다. 화면 전체가 대상이라 말풍선은 왼쪽 아래에 둔다.
   {
     target: "#page-result .result-body",
@@ -329,7 +317,6 @@ async function render() {
     else if (view.page === "tutorial") {
       renderDesignFrame(true);
       await design.showSample([]); // 빈 구성에서 시작한다
-      await loadTutorialRecord();
       tour.start(TOUR);
     } else if (view.page === "design") {
       renderDesignFrame(false);

@@ -246,7 +246,6 @@ export function createResults(state, { onSelect } = {}) {
         return el("div", { class: `runrow${run.id === selectedId ? " on" : ""}${selectable ? "" : " fixed"}`, ...press },
         el("div", { class: "label" }, run.name || `실행 ${order}`,
           el("span", { class: "cmp-seq" }, sequence),
-          run.placeholder ? el("span", { class: "badge wait", title: "실제 실행 기록으로 바꿀 임시 기록입니다.", text: "임시 기록" }) : null,
           run.status === "completed" ? null : el("span", { class: "badge fail", title: run.status_message, text: run.status === "stopped" ? "중단" : `${run.failed_block}번 작업에서 실패` })),
         el("div", { class: "bars" },
           bar("채점", grade ? `${num(grade.passed)} / ${num(grade.total)}` : "–",

@@ -635,7 +635,7 @@ svg text { font: 11px var(--mono); fill: var(--ink-3); }
 .tour-block { position: absolute; inset: 0; pointer-events: auto; }
 /* 직접 누르는 단계: 누를 곳에 파란 테두리를 두르고, 바깥으로 물결이 퍼진다 */
 .tour-rings { position: absolute; inset: 0; pointer-events: none; }
-.tour-ring { position: absolute; border-radius: 10px; outline: 2px solid var(--accent); pointer-events: none; animation: tour-press 1.3s ease-out infinite; }
+.tour-ring { position: absolute; border-radius: 10px; outline: 3px solid var(--accent); pointer-events: none; animation: tour-press 1.3s ease-out infinite; }
 .tour-ring.look { outline-color: var(--ink-2); animation: none; } /* 눈여겨볼 곳: 회색, 움직이지 않음 */
 @keyframes tour-press { from { box-shadow: 0 0 0 0 rgb(47 95 208 / .55); } to { box-shadow: 0 0 0 16px rgb(47 95 208 / 0); } }
 /* 눌러야 하는 작업 사이의 +: 작고 흐려서 묻히므로 파랗게 채우고 조금 키운다 */
@@ -721,7 +721,12 @@ svg text { font: 11px var(--mono); fill: var(--ink-3); }
 .tour-pop[data-side="bottom"] .tour-tail { top: -7px; left: var(--tail); }
 .tour-pop[data-side="top"] .tour-tail { bottom: -7px; left: var(--tail); }
 .tour-pop[data-side="over"] .tour-tail { display: none; }
-@media (prefers-reduced-motion: reduce) { .tour-spot { transition: none; } .tour-ring, .tour-foot button.glow { animation: none; } }
+/* 움직임을 줄이는 설정의 PC(가상 머신, 원격 접속 등)에서는 물결이 움직이지 않는다. 강조가 사라지지 않게 멈춘 후광을 둔다 */
+@media (prefers-reduced-motion: reduce) {
+  .tour-spot { transition: none; }
+  .tour-ring, .tour-foot button.glow { animation: none; box-shadow: 0 0 0 7px rgb(47 95 208 / .3); }
+  .tour-ring.look { box-shadow: none; }
+}
 /* 작업 설계 화면 머리의 "사용법 보기" */
 .design-head { position: relative; }
 .design-head .tour-open { position: absolute; top: 6px; right: 0; color: var(--accent); font-weight: 700; }

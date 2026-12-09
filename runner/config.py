@@ -60,11 +60,6 @@ class Paths:
     def run_history(self) -> Path:
         return self.work_root / "run-history"
 
-    @property
-    def examples(self) -> Path:
-        """사전 실행 기록: 미리 돌려 둔 구성의 실행 기록. 실행 기록(run-history)의 폴더 하나와 같은 짜임이다."""
-        return self.root / "examples"
-
 
 @dataclass(frozen=True)
 class Settings:

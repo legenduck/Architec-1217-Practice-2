@@ -57,7 +57,6 @@ CONTENT_TYPES = {
 }
 MAX_BODY = 2_000_000
 RUN_ID = re.compile(r"\d{8}-\d{6}-[0-9a-f]{4}\Z")
-EXAMPLE_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,40}\Z")  # 사전 실행 기록의 폴더 이름
 MAX_OUTPUT_CHARS = 4000  # 화면에 보내는 명령 출력의 길이. 전체는 블록 폴더의 events.jsonl에서 본다.
 MAX_FAILURES = 50  # 결과 화면에 보내는 틀린 테스트 수. 전체는 실행 폴더의 final/grade.json에서 본다.
 # --fake-codex: 모델을 부르지 않는 가짜 Codex(러너 테스트의 것). 사건 사이에 쉬어서 화면으로 진행을 볼 수 있게 한다.
@@ -241,35 +240,10 @@ class Practice:
             raise KeyError(run_id)
         return folder
 
-    # -- 사전 실행 기록 (튜토리얼이 결과 화면에 보여 준다. examples/ 아래 폴더 하나가 기록 하나) ------------
-
-    def examples(self) -> list[dict]:
-        """사전 실행 기록 전부, 폴더 이름순. id는 폴더 이름이다."""
-        root = self.paths.examples
-        found = []
-        for folder in sorted(root.iterdir()) if root.is_dir() else []:
-            summary = load_summary(folder) if folder.is_dir() and EXAMPLE_ID.fullmatch(folder.name) else None
-            if summary is not None:
-                found.append({**summary, "id": folder.name})
-        return found
-
-    def example_detail(self, example_id: str) -> dict:
-        """사전 실행 기록 하나. 실행 기록과 같은 모양으로 돌려준다(결과 화면이 그대로 그린다)."""
-        if not EXAMPLE_ID.fullmatch(example_id):
-            raise KeyError(example_id)
-        folder = self.paths.examples / example_id
-        if load_summary(folder) is None:
-            raise KeyError(example_id)
-        detail = self._detail(folder, example_id, 0)
-        detail["summary"] = {**detail["summary"], "id": example_id}
-        return detail
-
     def run_detail(self, run_id: str, after: int = 0) -> dict:
         """실행 화면이 1초마다 묻는 것. 블록마다의 Codex 기록(blocks/NN-X/events.jsonl)을 이어 붙여
         실행 전체에서 몇 번째 일인지(index)와 어느 블록의 일인지(block)를 붙인다. after보다 뒤의 일만 보낸다."""
-        return self._detail(self._run_folder(run_id), run_id, after)
-
-    def _detail(self, folder: Path, run_id: str, after: int) -> dict:
+        folder = self._run_folder(run_id)
         live = self.live
         running = live is not None and live.folder == folder and not live.done.is_set()
         summary = load_summary(folder) or {"id": run_id, "status": "running", "status_message": "준비 중입니다."}
@@ -455,10 +429,6 @@ def make_handler(practice: Practice, site_dir: Path) -> type[BaseHTTPRequestHand
                 elif len(parts) == 3 and parts[:2] == ["api", "runs"]:
                     after = int(parse_qs(url.query).get("after", ["0"])[0])
                     self._json(practice.run_detail(parts[2], after))
-                elif parts == ["api", "examples"]:
-                    self._json({"examples": practice.examples()})
-                elif len(parts) == 3 and parts[:2] == ["api", "examples"]:
-                    self._json(practice.example_detail(parts[2]))
                 else:
                     self._error(404, "없는 주소입니다.")
             except KeyError:
