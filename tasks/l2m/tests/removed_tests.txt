@@ -1,0 +1,33 @@
+# Tests left out of scoring. One per line: <file>::<test name>.
+# (1) Passed by every one of the 45 sample runs (3 models x 3 efforts x 5), so they cannot separate anything.
+test_checkpoint_1.py::test_comment_at_first_unescaped_percent
+test_checkpoint_1.py::test_comment_no_formatting_leak
+test_checkpoint_1.py::test_default_output_basename
+test_checkpoint_1.py::test_default_output_multi_ext
+test_checkpoint_1.py::test_default_output_path
+test_checkpoint_1.py::test_emph_then_textbf_separate_lines
+test_checkpoint_1.py::test_empty_body_between_document_markers
+test_checkpoint_1.py::test_empty_input_file
+test_checkpoint_1.py::test_explicit_output_path
+test_checkpoint_1.py::test_file_containing_only_comments
+test_checkpoint_1.py::test_headings_and_inline_commands
+test_checkpoint_1.py::test_indented_section_stripped
+test_checkpoint_1.py::test_inline_formatting[adjacent]
+test_checkpoint_1.py::test_inline_formatting[in-sentence]
+test_checkpoint_1.py::test_inline_math_preserved
+test_checkpoint_1.py::test_interior_spacing_preserved_with_formatting
+test_checkpoint_1.py::test_layout_cleanup_inline_text
+test_checkpoint_1.py::test_missing_input_preserves_cli_path
+test_checkpoint_1.py::test_no_begin_document_uses_all
+test_checkpoint_1.py::test_unreadable_input[directory]
+test_checkpoint_1.py::test_unreadable_input[missing-file]
+test_checkpoint_1.py::test_whitespace_only_input
+test_checkpoint_3.py::test_body_macro_not_expanded
+test_checkpoint_3.py::test_macro_without_begin_document
+test_checkpoint_4.py::test_docusaurus_mkdocs_exclusive
+# (2) Step-2 expectations that contradict the step-5 list spacing rules.
+test_checkpoint_2.py::test_list_convert[enum_in_itemize]
+test_checkpoint_2.py::test_list_convert[itemize_in_enum]
+test_checkpoint_2.py::test_list_convert[enum_in_itemize_start]
+test_checkpoint_2.py::test_list_convert[formatting_comments]
+test_checkpoint_2.py::test_list_convert[itemize_in_started_enum]

@@ -1,0 +1,13 @@
+.venv/
+run-history/
+log-analysis/
+__pycache__/
+*.pyc
+.pytest_cache/
+settings.json
+my-pipeline/
+.fake-codex-home/
+check-result.txt
+check-work-*/
+check/
+check2.bat

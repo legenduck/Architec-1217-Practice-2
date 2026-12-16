@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>실습 2: 효율적인 AI 협업 개발 파이프라인 설계</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="bar">
+  <a class="home" href="#/intro">실습 2</a>
+  <nav class="trail" id="trail" aria-label="진행"></nav>
+  <a class="bar-status" id="bar-status" hidden></a>
+  <!-- 이 PC의 실습에서 모델을 부른 사용량을 크레딧으로 환산해 더한 값(파이프라인 실행과 로그 분석 채팅). 데모에는 없다(app.js) -->
+  <span class="bar-credit" id="bar-credit" hidden>누적 예상 크레딧 <b id="bar-credit-value">–</b></span>
+  <a class="bar-link" id="bar-board" href="#/board">리더보드</a>
+</header>
+
+<main>
+
+  <!-- 1. 소개: 이것이 무엇이고, 왜 하고, 무엇을 해야 하는지 -->
+  <section class="page" id="page-intro" hidden>
+    <div class="scroll">
+      <article class="read" id="intro"></article>
+    </div>
+    <footer class="actions" id="intro-actions"></footer>
+  </section>
+
+  <!-- 2. 작업 설계: 가운데 한 열에 작업을 위에서 아래로 놓는다. 고른 작업만 그 자리에서 펼쳐 설정한다 -->
+  <section class="page" id="page-design" hidden>
+    <div class="scroll" id="design-scroll">
+      <div class="design">
+        <div class="design-head" id="design-head"></div>
+        <ol class="pipeline" id="pipeline" aria-label="내 작업 구성"></ol>
+      </div>
+    </div>
+    <footer class="actions">
+      <button class="ghost" id="design-back">이전</button>
+      <span class="grow meta" id="design-meta"></span>
+      <button class="ghost" id="design-reset">처음 구성으로 되돌리기</button>
+      <button class="primary" id="design-run" disabled>이 구성으로 실행</button>
+    </footer>
+  </section>
+
+  <!-- 3. 실행: 파이프라인이 도는 동안 Codex가 하는 일을 실시간 기록으로 그린다(실습 1의 실행 화면) -->
+  <section class="page" id="page-run" hidden>
+    <div class="page-head one-line" id="run-head"></div>
+    <div class="run-body">
+      <div class="gauges" id="gauges"></div>
+      <div class="run-progress" id="run-progress" role="progressbar" aria-label="완료한 작업"><span></span></div>
+      <div class="run-columns">
+        <div class="run-col">
+          <h3>진행 <small>Codex가 한 일을 순서대로. 줄을 누르면 명령의 출력이 펼쳐집니다.</small></h3>
+          <div class="timeline-box" id="timeline-box"><ol class="timeline" id="timeline"></ol></div>
+        </div>
+        <div class="run-side">
+          <div class="run-col">
+            <h3>작업 <small>위에서부터 차례로 실행합니다.</small></h3>
+            <ol class="run-blocks" id="run-blocks"></ol>
+          </div>
+        </div>
+      </div>
+    </div>
+    <footer class="actions">
+      <span class="grow meta" id="run-status"></span>
+      <button class="ghost" id="stop" hidden>중단</button>
+      <button class="primary" id="to-result" hidden>결과로 넘어가기</button>
+    </footer>
+  </section>
+
+  <!-- 4. 결과: 이번 실행의 주요 지표와 세부(실습 1의 결과 화면에서 이번 실행 부분만) -->
+  <section class="page" id="page-result" hidden>
+    <div class="page-head one-line" id="result-head"></div>
+    <div class="result-body">
+      <!-- 위: 이번 실행의 기본 정보와 주요 지표. 창 폭을 다 쓴다 -->
+      <div class="result-top" id="result-top"></div>
+      <!-- 아래 왼쪽: 이번 실행의 세부 / 아래 오른쪽: 지금까지의 실행을 견주는 자리(실습 1의 배치. 내용은 아직 없다) -->
+      <div class="result-cols">
+        <div class="result-col">
+          <div class="col-head">
+            <h2 class="col-title">이번 실행</h2>
+            <!-- 로그 분석 대화 칸을 여는 버튼. 끝난 실행의 결과 화면에서만 보인다(app.js). 말풍선 그림으로 대화 칸이 열린다는 것을 알린다 -->
+            <button type="button" class="chat-open" id="analysis-open" aria-expanded="false" hidden>
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.2 3.8h11.6a1.7 1.7 0 0 1 1.7 1.7v6.6a1.7 1.7 0 0 1-1.7 1.7H9.4l-3.6 3v-3H4.2a1.7 1.7 0 0 1-1.7-1.7V5.5a1.7 1.7 0 0 1 1.7-1.7Z"/><circle cx="6.9" cy="8.8" r=".95"/><circle cx="10" cy="8.8" r=".95"/><circle cx="13.1" cy="8.8" r=".95"/></svg>
+              <span>Codex로 로그 분석해 보기</span>
+            </button>
+          </div>
+          <div class="stack" id="detail"></div>
+        </div>
+        <div class="result-col">
+          <h2 class="col-title">누적 비교</h2>
+          <div class="stack" id="compare"></div>
+        </div>
+        <!-- 로그 분석: 이 실행의 기록을 Codex가 읽고 질문에 답한다. 오른쪽 칸(누적 비교) 자리에 겹쳐 뜬다(analysis.js) -->
+        <aside class="chat" id="analysis" aria-label="Codex 로그 분석" hidden>
+          <header class="chat-head">
+            <div class="grow"><h2>Codex 로그 분석</h2><small id="analysis-meta"></small></div>
+            <button type="button" class="text-button" id="analysis-load" aria-expanded="false">이전 대화 불러오기</button>
+            <button type="button" class="text-button" id="analysis-new">새 대화</button>
+            <button type="button" class="text-button" id="analysis-close">닫기</button>
+          </header>
+          <!-- 저장해 둔 대화의 목록. "이전 대화 불러오기"를 누르면 펼쳐진다 -->
+          <div class="chat-saved" id="analysis-saved" hidden></div>
+          <div class="chat-log" id="analysis-log"></div>
+          <p class="chat-status" id="analysis-status" role="status"></p>
+          <form class="chat-form" id="analysis-form">
+            <textarea id="analysis-input" rows="2" maxlength="4000" placeholder="이 실행에 대한 질문을 입력해 주세요." aria-label="질문"></textarea>
+            <button type="submit" class="primary" id="analysis-send">전송</button>
+          </form>
+        </aside>
+      </div>
+    </div>
+    <footer class="actions" id="result-actions"></footer>
+  </section>
+
+  <!-- 리더보드: 강사 PC의 서버에 접속해 전체 순위를 보고, 내 실행 기록 하나를 골라 올린다 -->
+  <section class="page" id="page-board" hidden>
+    <div class="page-head one-line" id="board-head"></div>
+    <div class="result-body">
+      <div class="result-cols">
+        <div class="result-col">
+          <h2 class="col-title">전체 순위</h2>
+          <div class="stack" id="board-list"></div>
+        </div>
+        <div class="result-col">
+          <h2 class="col-title">내 기록 올리기</h2>
+          <div class="stack" id="board-mine"></div>
+        </div>
+      </div>
+    </div>
+    <footer class="actions">
+      <button class="ghost" id="board-back">작업 설계로 돌아가기</button>
+    </footer>
+  </section>
+
+</main>
+
+<!-- 블록을 지운 뒤 되돌리기 -->
+<div class="toast" id="toast" role="status" hidden></div>
+<!-- 화면 읽기 프로그램에 알리는 곳(순서를 바꾼 결과 등) -->
+<div class="sr-only" id="announce" aria-live="polite"></div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
